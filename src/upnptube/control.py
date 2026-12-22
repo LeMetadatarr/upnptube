@@ -40,6 +40,8 @@ class ControlApi:
         app.router.add_post("/api/seek", self._seek)
 
     def _find(self, query: str | None) -> Renderer:
+        if query is not None and not isinstance(query, str):
+            raise _error(400, "The renderer must be a string")
         ready = [r for r in self.renderers() if r.ready]
         if query:
             ready = [r for r in ready if query.lower() in r.name.lower() or query in (r.location, r.device.udn)]
@@ -51,9 +53,12 @@ class ControlApi:
 
     async def _body(self, request: web.Request) -> dict:
         try:
-            return await request.json() if request.can_read_body else {}
+            body = await request.json() if request.can_read_body else {}
         except ValueError:
             raise _error(400, "The body is not JSON") from None
+        if not isinstance(body, dict):
+            raise _error(400, "The body is not a JSON object")
+        return body
 
     async def _list(self, request: web.Request) -> web.Response:
         return web.json_response([{"name": r.name, "udn": r.device.udn, "location": r.location}
@@ -131,7 +136,7 @@ class ControlApi:
         renderer = self._find(body.get("renderer"))
         try:
             level = int(body["volume"])
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             level = -1
         if not 0 <= level <= 100:
             raise _error(400, "Give a volume from 0 to 100")
@@ -146,7 +151,7 @@ class ControlApi:
         player = renderer.player
         try:
             position = int(body["position"])
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError, OverflowError):
             position = -1
         duration = await player.do_get_duration()
         if position < 0 or duration and position >= duration:

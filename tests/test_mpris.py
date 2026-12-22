@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import subprocess
+import sys
 import time
 
 import aiohttp
@@ -9,6 +10,7 @@ from aiohttp import web
 from dbus_fast import DBusError, Message
 from dbus_fast.aio import MessageBus
 
+from upnptube.control import ControlApi
 from upnptube.mpris import OBJECT_PATH, Api, Bridge, bus_name
 
 NAME = "org.mpris.MediaPlayer2.upnptube.Test_Speaker"
@@ -222,3 +224,128 @@ def test_the_player_leaves_with_its_renderer_and_with_the_service(session_bus):
         assert not await has_owner(client, NAME)
 
     with_bridge(session_bus, scenario)
+
+
+class SeveralRenderers(FakeService):
+    """One status per UDN. A UDN listed in `broken` answers 400, one in `silent` never answers."""
+
+    def __init__(self, *renderers: tuple[str, str]):
+        super().__init__()
+        self.renderers = [{"name": name, "udn": udn, "location": ""} for udn, name in renderers]
+        self.statuses = {udn: dict(PLAYING) for udn, _ in renderers}
+        self.broken: set[str] = set()
+        self.silent: set[str] = set()
+        self.release = asyncio.Event()
+
+    async def _status(self, request):
+        udn = request.query["renderer"]
+        if udn in self.silent:
+            await self.release.wait()
+        if udn in self.broken:
+            return web.json_response({"error": "Several renderers match; name one"}, status=400)
+        return web.json_response(self.statuses[udn])
+
+
+def with_renderers(address, service, scenario):
+    async def main():
+        await service.start()
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as http:
+            bridge = Bridge(Api(http, service.url), address, poll=0.05)
+            task = asyncio.create_task(bridge.run())
+            client = await MessageBus(bus_address=address).connect()
+            try:
+                await scenario(bridge, client)
+            finally:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await task
+                client.disconnect()
+                service.release.set()
+                await service.runner.cleanup()
+
+    asyncio.run(main())
+
+
+async def owned_names(bus: MessageBus) -> list[str]:
+    reply = await bus.call(Message(destination="org.freedesktop.DBus", path="/org/freedesktop/DBus",
+                                   interface="org.freedesktop.DBus", member="ListNames"))
+    return sorted(name for name in reply.body[0] if name.startswith("org.mpris.MediaPlayer2.upnptube."))
+
+
+@pytest.mark.parametrize("failure", ["broken", "silent"])
+def test_one_renderer_without_a_status_leaves_the_others(session_bus, failure):
+    service = SeveralRenderers(("uuid:a", "Bad"), ("uuid:b", "Good"))
+    getattr(service, failure).add("uuid:a")
+
+    async def scenario(bridge, client):
+        def state():
+            return bridge.players["uuid:b"][1].playback_status if "uuid:b" in bridge.players else None
+
+        await wait_until(lambda: state() == "Playing", timeout=2)
+        service.statuses["uuid:b"] = {**PLAYING, "state": "PAUSED"}
+        await wait_until(lambda: state() == "Paused", timeout=2)
+        assert "org.mpris.MediaPlayer2.upnptube.Good" in await owned_names(client)
+
+    with_renderers(session_bus, service, scenario)
+
+
+@pytest.mark.parametrize("first, second, element", [
+    ("Speaker", "Speaker", "Speaker"),
+    ("Кухня", "Спальня", "renderer"),
+    ("x" * 300, "x" * 300, "x" * 200),
+])
+def test_renderers_whose_names_collide_each_get_a_player(session_bus, first, second, element):
+    service = SeveralRenderers(("uuid:a", first), ("uuid:b", second))
+
+    async def scenario(bridge, client):
+        await wait_until(lambda: len(bridge.players) == 2)
+        await asyncio.sleep(0.2)
+        name = "org.mpris.MediaPlayer2.upnptube." + element
+        # The first 8 characters of `printf uuid:b | sha1sum`.
+        assert await owned_names(client) == [name, name + "_6a19ebdf"]
+
+    with_renderers(session_bus, service, scenario)
+
+
+@pytest.mark.parametrize("path, body", [
+    ("seek", '{"position": Infinity}'),
+    ("seek", '{"position": 1e999}'),
+    ("volume", '{"volume": Infinity}'),
+    ("volume", '{"volume": 1e999}'),
+    ("seek", "[1]"),
+    ("volume", "[1]"),
+    ("seek", '{"renderer": 5, "position": 1}'),
+    ("volume", '{"renderer": ["a"], "volume": 1}'),
+])
+def test_a_bad_request_body_is_refused(path, body):
+    class Device:
+        udn = UDN
+
+    class Player:
+        async def do_get_duration(self):
+            return 200
+
+    class Speaker:
+        name, location, ready, device, player = "Speaker", "", True, Device(), Player()
+
+    async def main():
+        app = web.Application()
+        ControlApi(lambda: [Speaker()], None).add_routes(app)
+        runner = web.AppRunner(app)
+        await runner.setup()
+        site = web.TCPSite(runner, "127.0.0.1", 0)
+        await site.start()
+        url = f"http://127.0.0.1:{site._server.sockets[0].getsockname()[1]}/api/{path}"
+        async with aiohttp.ClientSession() as http:
+            async with http.post(url, data=body, headers={"Content-Type": "application/json"}) as response:
+                status = response.status
+        await runner.cleanup()
+        return status
+
+    assert asyncio.run(main()) == 400
+
+
+def test_without_dbus_fast_the_command_names_the_extra():
+    run = subprocess.run([sys.executable, "-c", "import sys; sys.modules['dbus_fast'] = None; import upnptube.mpris"],
+                         capture_output=True, text=True)
+    assert (run.returncode, run.stderr) == (1, "upnptube-mpris needs dbus_fast: install upnptube[mpris]\n")

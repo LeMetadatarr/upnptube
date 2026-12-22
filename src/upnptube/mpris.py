@@ -8,6 +8,7 @@ the service, which can run in a container or on another host.
 import argparse
 import asyncio
 import contextlib
+import hashlib
 import logging
 import re
 import time
@@ -15,24 +16,34 @@ import unicodedata
 from typing import Annotated
 
 import aiohttp
-from dbus_fast import BusType, DBusError, ErrorType, Variant
-from dbus_fast.aio import MessageBus
-from dbus_fast.annotations import (
-    DBusBool,
-    DBusDouble,
-    DBusInt64,
-    DBusObjectPath,
-    DBusSignature,
-    DBusStr,
-    DBusVariant,
-)
-from dbus_fast.service import (
-    PropertyAccess,
-    ServiceInterface,
-    dbus_method,
-    dbus_property,
-    dbus_signal,
-)
+try:
+    from dbus_fast import (
+        BusType,
+        DBusError,
+        ErrorType,
+        NameFlag,
+        RequestNameReply,
+        Variant,
+    )
+    from dbus_fast.aio import MessageBus
+    from dbus_fast.annotations import (
+        DBusBool,
+        DBusDouble,
+        DBusInt64,
+        DBusObjectPath,
+        DBusSignature,
+        DBusStr,
+        DBusVariant,
+    )
+    from dbus_fast.service import (
+        PropertyAccess,
+        ServiceInterface,
+        dbus_method,
+        dbus_property,
+        dbus_signal,
+    )
+except ModuleNotFoundError as error:
+    raise SystemExit(f"upnptube-mpris needs {error.name}: install upnptube[mpris]") from None
 
 LOG = logging.getLogger("upnptube.mpris")
 
@@ -55,6 +66,8 @@ def bus_name(renderer_name: str) -> str:
     """A bus name element for the renderer: ASCII letters, digits and underscores, no leading digit."""
     ascii_name = unicodedata.normalize("NFKD", renderer_name).encode("ascii", "ignore").decode()
     element = re.sub(r"[^A-Za-z0-9_]+", "_", ascii_name).strip("_") or "renderer"
+    # A bus name has at most 255 characters; this leaves room for the prefix and a suffix.
+    element = element[:200]
     return BUS_PREFIX + ("_" + element if element[0].isdigit() else element)
 
 
@@ -123,11 +136,12 @@ class Root(ServiceInterface):
 class Player(ServiceInterface):
     """org.mpris.MediaPlayer2.Player for one renderer, from the status the control API reports."""
 
-    def __init__(self, api: Api, udn: str, wake: asyncio.Event):
+    def __init__(self, api: Api, udn: str):
         super().__init__("org.mpris.MediaPlayer2.Player")
         self.api = api
         self.udn = udn
-        self.wake = wake
+        # Set to read the status before the next poll is due.
+        self.wake = asyncio.Event()
         self.status: dict = {}
         self.polled_at = time.monotonic()
         self.track_id = NO_TRACK
@@ -343,9 +357,10 @@ class Bridge:
         self.api = api
         self.bus_address = bus_address
         self.poll = poll
-        self.wake = asyncio.Event()
         # Each renderer has its own connection, because each player owns the same object path.
         self.players: dict[str, tuple[MessageBus, Player]] = {}
+        # Each player polls on its own, so a slow or broken renderer does not hold back the others.
+        self._polls: dict[str, asyncio.Task] = {}
 
     async def run(self):
         reachable = True
@@ -353,37 +368,63 @@ class Bridge:
             while True:
                 try:
                     renderers = await self.api.renderers()
-                    await self._sync(renderers)
-                    for udn, (_, player) in self.players.items():
-                        player.update(await self.api.status(udn))
                     reachable = True
                 except ERRORS as error:
                     if reachable:
                         LOG.warning("Cannot reach upnptube at %s: %s", self.api.server, error)
                     reachable = False
-                    await self._sync([])
-                self.wake.clear()
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(self.wake.wait(), self.poll)
+                    renderers = []
+                await self._sync(renderers)
+                for task in self._polls.values():
+                    if task.done():
+                        task.result()
+                await asyncio.sleep(self.poll)
         finally:
             await self._sync([])
+
+    async def _poll(self, udn: str, player: Player):
+        answers = True
+        while True:
+            player.wake.clear()
+            try:
+                status = await self.api.status(udn)
+                answers = True
+            except ERRORS as error:
+                if answers:
+                    LOG.warning("No status from renderer %r: %r", udn, error)
+                answers = False
+                status = {}
+            player.update(status)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(player.wake.wait(), self.poll)
 
     async def _sync(self, renderers: list[dict]):
         names = {renderer["udn"]: renderer["name"] for renderer in renderers}
         for udn in set(self.players) - set(names):
+            task = self._polls.pop(udn)
+            task.cancel()
+            await asyncio.wait([task])
             bus, _ = self.players.pop(udn)
             bus.disconnect()
             await bus.wait_for_disconnect()
             LOG.info("Removed the player of %s", udn)
-        for udn in set(names) - set(self.players):
+        # Sorted, so the same renderer gets the plain name each time two names collide.
+        for udn in sorted(set(names) - set(self.players)):
             bus = await MessageBus(bus_address=self.bus_address, bus_type=BusType.SESSION).connect()
-            player = Player(self.api, udn, self.wake)
+            player = Player(self.api, udn)
             bus.export(OBJECT_PATH, Root(names[udn]))
             bus.export(OBJECT_PATH, player)
             name = bus_name(names[udn])
-            await bus.request_name(name)
+            reply = await bus.request_name(name, NameFlag.DO_NOT_QUEUE)
+            if reply != RequestNameReply.PRIMARY_OWNER:
+                name = f"{name}_{hashlib.sha1(udn.encode()).hexdigest()[:8]}"
+                reply = await bus.request_name(name)
             self.players[udn] = (bus, player)
-            LOG.info("%s plays as %s", names[udn], name)
+            self._polls[udn] = asyncio.create_task(self._poll(udn, player))
+            if reply == RequestNameReply.PRIMARY_OWNER:
+                LOG.info("%s plays as %s", names[udn], name)
+            else:
+                LOG.warning("Another program owns %s; %s waits for that name", name, names[udn])
 
 
 async def serve(args: argparse.Namespace):

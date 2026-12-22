@@ -85,7 +85,9 @@ Install it on the computer with the desktop session, and start it as a user serv
 
 For a service on another host, add `--server http://HOST:8100` to `ExecStart`. Each player
 has the bus name `org.mpris.MediaPlayer2.upnptube.<renderer name>`, for example
-`org.mpris.MediaPlayer2.upnptube.Living_Room_Stereo`.
+`org.mpris.MediaPlayer2.upnptube.Living_Room_Stereo`. When two renderers would get the same
+bus name, the second name ends in a code made from the renderer's UDN. A renderer that gives no
+status shows as stopped.
 
 ## How it works
 
@@ -128,6 +130,8 @@ controls the screen through YouTube's Lounge servers. It needs internet access:
 
 - The renderer must play AAC in ADTS, or MP3.
 - A seek or a resume after a long pause downloads the audio again up to that position.
+- `upnptube-mpris` does not reconnect after a restart of the session bus. Restart the bridge:
+  `systemctl --user restart upnptube-mpris`.
 
 ## Licence
 
