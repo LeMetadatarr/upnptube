@@ -29,7 +29,9 @@ curl -X POST http://127.0.0.1:8100/api/play -d '{"url": "https://youtu.be/dQw4w9
 | `POST /api/volume` | `{"volume": 0 to 100}` | Set the volume |
 | `POST /api/seek` | `{"position": seconds}` | Play the track from a position |
 
-A failed request gives a JSON object with `error`. The status is 404 when no renderer matches, 400 for a wrong request or several matches, and 502 when the renderer or yt-dlp fails.
+A failed request gives a JSON object with `error`. The status is 404 when no renderer matches, 400 for a wrong request or several matches, and 502 when the renderer or yt-dlp fails, or YouTube gives no TV code.
+
+The phone and the API drive the same player, so the app shows what the API plays.
 
 ## Desktop media controls
 
@@ -48,7 +50,7 @@ systemctl --user start upnptube-mpris
 | `--poll` | `1.0` | Seconds between status reads |
 | `-v`, `--verbose` | off | Log each failed call |
 
-A player has the bus name `org.mpris.MediaPlayer2.upnptube.<renderer name>`, such as `org.mpris.MediaPlayer2.upnptube.Living_Room_Stereo`. When two renderers get the same bus name, the second one ends in a code from its UDN. The bridge does not connect again after a restart of the session bus. Restart it with `systemctl --user restart upnptube-mpris`.
+A player has the bus name `org.mpris.MediaPlayer2.upnptube.<renderer name>`, such as `org.mpris.MediaPlayer2.upnptube.Living_Room_Stereo`. When two renderers get the same bus name, the second one ends in a code from its UDN. A renderer that gives no status shows as stopped. The bridge does not connect again after a restart of the session bus. Restart it with `systemctl --user restart upnptube-mpris`.
 
 ---
 [← Prev](setup.md) · [Home](index.md) · [Next →](how-it-works.md)

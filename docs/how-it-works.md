@@ -20,6 +20,8 @@ flowchart LR
 
 upnptube searches the network for UPnP media renderers. For each one it starts a DIAL server with the application `YouTube`, and binds a screen session for YouTube and one for YouTube Music to the Lounge servers of YouTube. A phone sends a pairing code by DIAL, or a user types the TV code. The bind of a new screen fails ([issue 3](https://github.com/LeMetadatarr/upnptube/issues/3)).
 
+From the app you can play, pause, seek, skip, queue videos and change the volume.
+
 yt-dlp downloads the audio and ffmpeg passes it to the renderer. AAC goes as an ADTS stream without a re-encode. Other codecs become MP3.
 
 upnptube reads the state of the renderer each second. At the end of a track, the next video of the queue plays, or the autoplay video after the last one. When a stream stops before the end of its track, upnptube loads it again at the same position, at most two times. When the last phone leaves, the queue clears if every phone disconnected on purpose.

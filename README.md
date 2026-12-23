@@ -26,7 +26,7 @@ docker compose up -d --build
 
 ## Example
 
-upnptube puts a YouTube link in its queue, and plays every other URL as it is. This call shows how it reads a URL. It sends nothing.
+upnptube puts a YouTube link in its queue. It gives every other URL to yt-dlp and plays it outside the queue. This call shows how it reads a URL. It sends nothing.
 
 ```python
 from upnptube.media import youtube_link
