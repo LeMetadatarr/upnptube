@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "upnptube"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Cast from the YouTube app to DLNA/UPnP renderers"
 readme = "README.md"
 license = "Apache-2.0"
@@ -33,3 +33,8 @@ test = ["pytest", "upnptube[mpris]"]
 [project.scripts]
 upnptube = "upnptube.__main__:main"
 upnptube-mpris = "upnptube.mpris:main"
+
+[tool.hatch.version]
+source = "code"
+path = "src/upnptube/version.py"
+expression = "__version__"
