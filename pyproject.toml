@@ -13,7 +13,16 @@ requires-python = ">=3.11"
 keywords = ["youtube", "dlna", "upnp", "cast", "audio", "music"]
 dependencies = [
     "aiohttp>=3.10",
-    "yt-dlp[default]>=2025.11.12",
+    "yt-dlp>=2025.11.12",
+    # the "default" extra of yt-dlp without mutagen, which is GPL: it writes
+    # tags into files, and upnptube streams the audio
+    "yt-dlp-ejs>=0.3.2",
+    "brotli",
+    "certifi",
+    "pycryptodomex",
+    "requests",
+    "urllib3",
+    "websockets>=13.0",
 ]
 
 [project.optional-dependencies]
