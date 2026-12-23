@@ -38,7 +38,8 @@ A failed request gives a JSON object with `error`. The status is 404 when no ren
 ```bash
 uv tool install --prerelease=allow '.[mpris]'
 cp contrib/upnptube-mpris.service ~/.config/systemd/user/
-systemctl --user enable --now upnptube-mpris
+systemctl --user enable upnptube-mpris
+systemctl --user start upnptube-mpris
 ```
 
 | Option | Default | Use |
