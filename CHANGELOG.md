@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.1a2](https://github.com/LeMetadatarr/upnptube/tree/0.1.1a2) (2026-12-23)
+
+[Full Changelog](https://github.com/LeMetadatarr/upnptube/compare/0.1.1a1...0.1.1a2)
+
+**Merged pull requests:**
+
+- docs: README, docs index, navigation and agent hints [\#6](https://github.com/LeMetadatarr/upnptube/pull/6) ([openvoiceos-bot](https://github.com/openvoiceos-bot))
+
 ## [0.1.1a1](https://github.com/LeMetadatarr/upnptube/tree/0.1.1a1) (2026-12-23)
 
 [Full Changelog](https://github.com/LeMetadatarr/upnptube/compare/db98e4bb46b58ee3004953ca9c6dfce40c06e8ce...0.1.1a1)
